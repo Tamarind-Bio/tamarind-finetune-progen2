@@ -239,7 +239,14 @@ class Progen2Predictor:
                 top_k=top_k,
             )
             for j, decoded in enumerate(samples):
-                records.append((f"seq_{i * batch_size + j}", truncate(decoded)))
+                try:
+                    sequence = truncate(decoded)
+                except IndexError:
+                    # Upstream truncate() reads seq[0]: a sample with nothing left after the family token (a degenerate draw,
+                    # or one that ends in a second family token) crashed the whole sampler. It is an empty record here,
+                    # dropped below like the built-in processor drops empty ones; if every sample is empty the job fails.
+                    sequence = ""
+                records.append((f"seq_{i * batch_size + j}", sequence))
         # The wrapper keeps exactly the first numSequences records; the processor then drops empty ones.
         records = records[:num_sequences]
         rows = [{"design_id": name, "sequence": seq, "length": len(seq)} for name, seq in records if seq]

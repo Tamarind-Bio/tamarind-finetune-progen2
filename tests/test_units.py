@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import random
+from types import SimpleNamespace
 
 import pytest
 
@@ -157,3 +158,34 @@ def test_pad_mask_leaves_only_the_trailing_pads_out_of_the_loss():
         [0, 3, 5, 4, -100, -100, -100, -100],
     ]
     assert labels[0, -1].item() == 0  # the input is not modified
+
+
+# --------------------------------------------------------------------------------------------- degenerate samples
+
+
+def predictor_with_samples(tmp_path, monkeypatch, decoded):
+    """A Progen2Predictor whose sampler returns `decoded` for every batch (the model itself is not needed)."""
+    import sample
+
+    monkeypatch.setattr(sample, "sample", lambda **kw: list(decoded)[: kw["num_return_sequences"]])
+    instance = predictor.Progen2Predictor()
+    instance.tokenizer_path = tokenizer_with(tmp_path, ["<|custom|>"])
+    instance.model_label = "the model"
+    instance.model = SimpleNamespace(config=SimpleNamespace(vocab_size_lm_head=32))
+    instance.device = "cpu"
+    instance.tokenizer = None  # only the (stubbed) sampler would use it
+    return instance
+
+
+def test_a_degenerate_sample_is_dropped_not_fatal(tmp_path, monkeypatch):
+    # "<|custom|>" alone and "<|custom|>1AB<|custom|>" (a second family token swallows the greedy `<|.*|>` strip) are
+    # empty after upstream's truncate(); the others are real
+    instance = predictor_with_samples(tmp_path, monkeypatch, ["<|custom|>1MKT2", "<|custom|>", "<|custom|>1AB<|custom|>", "<|custom|>1GG1"])
+    rows = instance.predict({"seedSequence": "M", "numSequences": 4, "maxLength": 20})
+    assert [(r["design_id"], r["sequence"], r["length"]) for r in rows] == [("seq_0", "MKT", 3), ("seq_3", "GG", 2)]
+
+
+def test_all_samples_empty_fails_with_a_message(tmp_path, monkeypatch):
+    instance = predictor_with_samples(tmp_path, monkeypatch, ["<|custom|>", "<|custom|>"])
+    with pytest.raises(RuntimeError, match="all 2 sampled sequences were empty"):
+        instance.predict({"seedSequence": "M", "numSequences": 2, "maxLength": 20})

@@ -100,6 +100,9 @@ Only what the platform forces or tracking needs:
   fractional `kSamples` or `maxLength` (the built-in tool's argparse refused it). The built-in tool's safety checks on a
   user-writable model folder (size bounds, architecture and shard-name checks) are not carried over: the predictor loads
   the registered artifact of this tool. The 237-residue seed limit existed to keep an output filename short and is gone.
+- **A degenerate sample is dropped, not fatal.** Upstream's `truncate()` raises on a sample with nothing left after the family token (a draw that
+  ends in a second family token, say), which killed the whole sampling job. Here it is an empty record, dropped like the built-in processor
+  drops empty ones; if every sample is empty the job fails with a message.
 - Predictions are rows only: the built-in tool also wrote the sampled FASTA (`samples.fa`), which holds the same sequences.
 - The predictor starts on a T4, as the built-in tool does, and cannot climb to a larger GPU on out-of-memory.
 
