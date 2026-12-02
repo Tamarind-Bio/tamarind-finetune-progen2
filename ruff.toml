@@ -1,0 +1,3 @@
+line-length = 120
+# Vendored upstream code is kept as published (see the header of each file); it is not linted here.
+extend-exclude = ["vendor"]
