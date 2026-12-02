@@ -163,6 +163,13 @@ def test_pad_mask_leaves_only_the_trailing_pads_out_of_the_loss():
 # --------------------------------------------------------------------------------------------- degenerate samples
 
 
+def real_tokenizer():
+    import conftest
+    from tokenizers import Tokenizer
+
+    return Tokenizer.from_str(json.dumps(conftest.tokenizer_json()))
+
+
 def predictor_with_samples(tmp_path, monkeypatch, decoded):
     """A Progen2Predictor whose sampler returns `decoded` for every batch (the model itself is not needed)."""
     import sample
@@ -171,9 +178,9 @@ def predictor_with_samples(tmp_path, monkeypatch, decoded):
     instance = predictor.Progen2Predictor()
     instance.tokenizer_path = tokenizer_with(tmp_path, ["<|custom|>"])
     instance.model_label = "the model"
-    instance.model = SimpleNamespace(config=SimpleNamespace(vocab_size_lm_head=32))
+    instance.model = SimpleNamespace(config=SimpleNamespace(vocab_size_lm_head=32, n_positions=1024))
     instance.device = "cpu"
-    instance.tokenizer = None  # only the (stubbed) sampler would use it
+    instance.tokenizer = real_tokenizer()  # predict() counts the prompt's tokens; the (stubbed) sampler does not use it
     return instance
 
 
@@ -189,3 +196,53 @@ def test_all_samples_empty_fails_with_a_message(tmp_path, monkeypatch):
     instance = predictor_with_samples(tmp_path, monkeypatch, ["<|custom|>", "<|custom|>"])
     with pytest.raises(RuntimeError, match="all 2 sampled sequences were empty"):
         instance.predict({"seedSequence": "M", "numSequences": 2, "maxLength": 20})
+
+
+# --------------------------------------------------------------------------------------------- context window
+
+CONTEXT = 32  # n_positions of the model the guard is measured on; the shipped models have 1024
+
+
+@pytest.mark.parametrize(
+    "residues, max_length, refused",
+    [
+        (3, 20, False),  # well inside the window
+        (3, CONTEXT, False),
+        (3, CONTEXT + 1, False),  # the most the model can emit: the last token is predicted from a full window
+        (3, CONTEXT + 2, True),  # one more and the last pass sees CONTEXT + 1 tokens
+        (3, 3 * CONTEXT, True),  # the finding's shape: maxLength 2000 on a 1024-position model
+        (CONTEXT - 1, CONTEXT + 1, False),  # a long prompt that still fits
+        (CONTEXT + 8, 20, False),  # a prompt past the window with maxLength below it: no pass runs, the prompt comes back
+        (CONTEXT + 8, CONTEXT + 9, False),  # maxLength equal to the prompt's 41 tokens: still no pass
+        (CONTEXT + 8, CONTEXT + 10, True),  # one token to generate from a prompt past the window: the first pass fails
+    ],
+)
+def test_the_context_window_guard_agrees_with_the_real_sampler(residues, max_length, refused):
+    import torch
+    from models.progen.configuration_progen import ProGenConfig
+    from models.progen.modeling_progen import ProGenForCausalLM
+    from sample import sample
+
+    torch.manual_seed(0)
+    model = ProGenForCausalLM(
+        ProGenConfig(vocab_size_emb=32, vocab_size_lm_head=32, n_positions=CONTEXT, embed_dim=32, n_layer=2, n_head=2, rotary_dim=8)
+    ).eval()
+    tokenizer = real_tokenizer()
+    prompt = "1" + "M" * residues
+
+    sampler_fails = False
+    try:
+        sample(model, tokenizer, torch.device("cpu"), prompt, max_length, 2)
+    except RuntimeError:  # the tensor-shape error from the causal-mask buffer or the rotary table
+        sampler_fails = True
+    prompt_tokens = predictor.prompt_length(tokenizer, prompt)
+    try:
+        predictor.check_context_window(prompt_tokens, max_length, CONTEXT)
+        guard_refuses, message = False, ""
+    except ValueError as exc:
+        guard_refuses, message = True, str(exc)
+
+    assert sampler_fails == refused  # the table states what the sampler really does
+    assert guard_refuses == refused  # and the guard refuses exactly those requests, no valid one
+    if refused:  # the message names the thing the user can change
+        assert ("seed sequence" in message) == (prompt_tokens > CONTEXT)

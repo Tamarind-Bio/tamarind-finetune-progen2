@@ -152,10 +152,13 @@ def test_predictor_serves_the_registered_directory(trained, tmp_path, models_dir
         ({"seedSequence": "MQ", "numSequences": 1001}, "numSequences must be between 1 and 1000"),
         ({"seedSequence": "MQ", "kSamples": 15.5}, "kSamples must be a whole number"),
         ({"seedSequence": "<|other|>MQ"}, "trained with <|custom|>"),
+        # the models have a 1024-token context: the sampler would run 1025 tokens and then die on a tensor-shape error
+        ({"seedSequence": "MQ", "maxLength": 2000}, "maxLength 2000 is beyond this model's context window of 1024"),
+        ({"seedSequence": "MQ", "maxLength": 1026}, "maxLength 1026 is beyond this model's context window of 1024"),
     ],
 )
 def test_predictor_fails_loudly_where_the_builtin_wrapper_exits_zero(trained, tmp_path, models_dir, inputs, message):
-    done, out = predict(trained, tmp_path, models_dir, maxLength=20, **inputs)
+    done, out = predict(trained, tmp_path, models_dir, **{"maxLength": 20, **inputs})
     assert done.returncode != 0
     assert message in done.stderr
     assert not out.exists()

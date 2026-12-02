@@ -13,7 +13,9 @@ Ported from tamarind-utils @ 902329d6fde8543587ff656785029af3b68cfbf8:
 What differs, on purpose: the built-in wrapper exits 0 when sample.py fails (it only echoes, run-progen2-inference.sh:
 90-100) and the job then dies later in an unrelated step. Here any failure raises and fails the job. The checkpoint-safety
 checks the built-in runs on a user-writable model folder (size bounds, architecture and shard-name checks) are not
-carried over: a predictor loads the registered artifact of its own tool, which this repo wrote.
+carried over: a predictor loads the registered artifact of its own tool, which this repo wrote. A maxLength beyond the model's
+context window (or a seed past it) is refused up front (check_context_window): upstream's sampler would run until the cache
+outgrows the model's fixed causal mask and then fail with a tensor-shape error.
 """
 
 from __future__ import annotations
@@ -118,6 +120,35 @@ def batching(num_sequences: int) -> tuple[int, int]:
     return iters, batch_size
 
 
+def prompt_length(tokenizer: Any, prompt: str) -> int:
+    """How many tokens upstream sample() starts from: it keeps the first `count of non-zero ids` ids of the encoding."""
+    return sum(1 for token_id in tokenizer.encode(prompt).ids if token_id != 0)
+
+
+def check_context_window(prompt_tokens: int, max_length: int, n_positions: int) -> None:
+    """Refuse a request the model's context window cannot serve, before any sampling work is done.
+
+    Upstream sample() feeds the prompt, then one token per pass, and appends a sampled token after each pass until the
+    sequence holds `max_length` tokens, so its last pass sees `max_length - 1` tokens (the final token is predicted from
+    them and never fed back). ProGen2 builds a fixed `n_positions` x `n_positions` causal mask and `n_positions` rotary
+    positions, so a pass over more than `n_positions` tokens dies with a tensor-shape error, after all the earlier passes.
+    A request that never enters the loop (`max_length` not above the prompt) feeds nothing and returns the prompt, as the
+    built-in tool does; it stays valid. Measured against the real sampler in tests/test_units.py.
+    """
+    if max_length <= prompt_tokens or max_length - 1 <= n_positions:
+        return
+    if prompt_tokens > n_positions:
+        raise ValueError(
+            f"The seed sequence is {prompt_tokens} tokens with the family token and the start marker, but this model's "
+            f"context window is {n_positions} tokens. Use a shorter seed."
+        )
+    raise ValueError(
+        f"maxLength {max_length} is beyond this model's context window of {n_positions} tokens: it can generate "
+        f"{n_positions + 1} tokens at most, counting the family token, the start marker and the seed. "
+        f"Use a maxLength of {n_positions + 1} or less."
+    )
+
+
 @tm.predictor(
     gpu="T4",
     memory="12Gi",
@@ -215,6 +246,7 @@ class Progen2Predictor:
             raise ValueError(f"temperature must be greater than 0, got {temperature}")
 
         prompt = build_prompt(seed_sequence, self.tokenizer_path, self.model_label)
+        check_context_window(prompt_length(self.tokenizer, prompt), max_length, self.model.config.n_positions)
         # sample.py: k == 0 or k above the output vocabulary means no top-k.
         if top_k == 0 or top_k > self.model.config.vocab_size_lm_head:
             top_k = None

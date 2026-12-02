@@ -96,8 +96,10 @@ Only what the platform forces or tracking needs:
   own pins; the built-in image was built from unpinned installs.
 - **`epochs` has a minimum of 1** (the built-in wrapper refused less).
 - **The predictor fails loudly.** The built-in wrapper exits 0 when sampling fails and the job then dies later in an
-  unrelated step. Here any error fails the job. It also refuses a temperature of 0 (a divide by zero upstream) and a
-  fractional `kSamples` or `maxLength` (the built-in tool's argparse refused it). The built-in tool's safety checks on a
+  unrelated step. Here any error fails the job. It also refuses a temperature of 0 (a divide by zero upstream), a
+  fractional `kSamples` or `maxLength` (the built-in tool's argparse refused it), and a `maxLength` above the model's context
+  window plus one (1025 for every included model): the sampler would generate for most of the run and then die on a
+  tensor-shape error, which the built-in wrapper also hid behind exit 0. The built-in tool's safety checks on a
   user-writable model folder (size bounds, architecture and shard-name checks) are not carried over: the predictor loads
   the registered artifact of this tool. The 237-residue seed limit existed to keep an output filename short and is gone.
 - **A degenerate sample is dropped, not fatal.** Upstream's `truncate()` raises on a sample with nothing left after the family token (a draw that
