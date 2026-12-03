@@ -1,0 +1,38 @@
+{
+  "displayName": "ProGen2 Finetuning",
+  "description": "Finetune the generative protein language model ProGen2 (small, medium or OAS) on your own protein family. Upload a FASTA file; the model is trained on 80% of the sequences and scored on the other 20%. The best epoch by held-out loss becomes a model that generates new sequences from a seed.",
+  "functions": [
+    "Finetune the pre-trained protein language model ProGen2 for controllable generation of sequences from a protein family",
+    "Watch the training and held-out loss live and compare runs in Experiments",
+    "Generate new sequences from the trained model by giving it a seed sequence"
+  ],
+  "homeDiskGi": 50,
+  "estTime": "2:0:0",
+  "paperUrl": "https://ieeexplore.ieee.org/document/10821712",
+  "tags": ["finetuning", "protein-language-models", "protein-design"],
+  "envVars": {},
+  "inputs": [
+    {
+      "name": "pretrainedModel",
+      "type": "dropdown",
+      "options": [
+        "hugohrban/progen2-small",
+        "hugohrban/progen2-medium",
+        "hugohrban/progen2-oas"
+      ],
+      "default": "hugohrban/progen2-small",
+      "required": true,
+      "displayName": "Base Model",
+      "descr": "Base model to finetune. progen2-large and progen2-xlarge are not offered: the model and its optimizer state do not fit on the largest GPU available to this tool."
+    },
+    {
+      "name": "fastaFile",
+      "type": "file",
+      "extension": ["fasta"],
+      "required": true,
+      "displayName": "Training Data",
+      "descr": "FASTA file containing your sequences (at least 2: 80% train, 20% held out for evaluation)."
+    }
+  ],
+  "producedOutputs": []
+}
