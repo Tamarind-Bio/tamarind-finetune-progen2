@@ -187,6 +187,12 @@ class Tracker:
         for medium/oas); the vendored hook multiplies it back, so this is comparable with val/loss and train/step_loss."""
         self.train_loss = loss
 
+    def count_scored_targets(self, batch) -> int:
+        """Called by the vendored evaluate for every held-out batch: the targets its mean loss is taken over, so the epoch's
+        val/loss is the mean over all of them. Without it the value depends on how the shuffled held-out set happens to be
+        cut into batches (a short last batch counts as much as a full one), and the best epoch is picked on that noise."""
+        return pad_mask.count_scored_targets(batch)
+
     def on_eval_end(self, epoch: int, loss: float) -> None:
         self.eval_step = max(self.step, self._last_eval_step)
         self._last_eval_step = self.eval_step

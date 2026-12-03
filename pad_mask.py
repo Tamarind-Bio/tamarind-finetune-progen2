@@ -1,6 +1,7 @@
 # Vendored from tamarind-utils @ 902329d6fde8543587ff656785029af3b68cfbf8: run_scripts/progen2_finetune_pad_masked.py
 # (Tamarind code). Changes: the runpy launcher (main) is dropped because train.py calls the vendored finetune.main
-# directly; mask_padding_labels and install_pad_masked_loss are unchanged.
+# directly; mask_padding_labels and install_pad_masked_loss are unchanged; count_scored_targets is new (it feeds the
+# tracker's held-out loss, see train.py).
 """Leave PAD positions out of the ProGen2 training and evaluation loss.
 
 Upstream hugohrban/ProGen2-finetuning (commit 3532e08, vendor/progen2_finetuning/finetune.py) trains on padded batches
@@ -43,6 +44,15 @@ def mask_padding_labels(labels, pad_id: int = PAD_ID):
     """
     real_at_or_after = (labels != pad_id).flip(-1).long().cumsum(dim=-1).flip(-1)
     return labels.masked_fill(real_at_or_after == 0, IGNORE_INDEX)
+
+
+def count_scored_targets(labels, pad_id: int = PAD_ID) -> int:
+    """How many next-token targets the loss of ``model(labels, labels=labels)`` averages over once the padding is masked.
+
+    ProGen shifts the labels by one before the cross entropy (modeling_progen.py), whose mean runs over the positions that
+    are not -100; weighing each batch's mean loss by this count gives the mean over every scored target of a set.
+    """
+    return int((mask_padding_labels(labels, pad_id)[..., 1:] != IGNORE_INDEX).sum())
 
 
 def install_pad_masked_loss(model_cls, pad_id: int = PAD_ID) -> bool:

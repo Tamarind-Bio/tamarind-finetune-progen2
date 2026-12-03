@@ -160,6 +160,76 @@ def test_pad_mask_leaves_only_the_trailing_pads_out_of_the_loss():
     assert labels[0, -1].item() == 0  # the input is not modified
 
 
+# --------------------------------------------------------------------------------------------- held-out loss
+
+
+class TokenIdLoss:
+    """A stand-in model whose loss at each scored target is that target's token id, so a batch's loss is the mean id over
+    the targets the pad-masked labels leave in: the shape of ProGen's mean cross entropy over its shifted labels, with
+    per-batch means that differ with the batch's composition (as real ones do)."""
+
+    def __init__(self):
+        import torch
+
+        self.device = torch.device("cpu")
+
+    def eval(self):
+        return self
+
+    def __call__(self, batch, labels):
+        import pad_mask
+
+        targets = pad_mask.mask_padding_labels(labels)[..., 1:]
+        return SimpleNamespace(loss=targets[targets != pad_mask.IGNORE_INDEX].float().mean())
+
+
+@pytest.mark.parametrize("before_train", [False, True], ids=["epoch-eval", "baseline-eval"])
+@pytest.mark.parametrize(
+    "n_rows, eval_batch",
+    [(20, 8), (65, 64), (7, 4), (5, 16)],  # last batch 4 of 8, 1 of 64, 3 of 4, and one single batch
+)
+def test_held_out_loss_is_the_mean_over_scored_targets_whatever_the_batching(n_rows, eval_batch, before_train):
+    """finetune.py's evaluate averages per-batch mean losses, so a short last batch (and the held-out loader shuffles, so a
+    different subset each epoch) counts as much as a full one. val/loss picks the best epoch, so with a tracker it must be
+    the mean over every scored target of the set, the same on every shuffle."""
+    import finetune
+    import torch
+
+    import train
+
+    rng = random.Random(3)
+    rows = []
+    for _ in range(n_rows):
+        length = rng.randint(3, 11)  # real tokens, then pads to a fixed 12; longer rows score higher, so batches differ
+        rows.append(torch.tensor([length * 10 + rng.randint(0, 5) for _ in range(length)] + [0] * (12 - length)))
+    targets = [t for row in rows for t in row[1 : int((row != 0).sum())].tolist()]  # what the pad-masked loss scores
+    true_mean = sum(targets) / len(targets)
+
+    class Rows(torch.utils.data.Dataset):
+        def __len__(self):
+            return len(rows)
+
+        def __getitem__(self, i):
+            return rows[i]
+
+    tracker = train.Tracker(total_steps=1, sidecar={})
+    args = SimpleNamespace(batch_size=max(eval_batch // 4, 1))
+    seen = []
+    for seed in range(4):
+        torch.manual_seed(seed)  # a different shuffle of the held-out set each time
+        seen.append(finetune.evaluate(TokenIdLoss(), Rows(), args, before_train=before_train, tracker=tracker))
+    assert seen == pytest.approx([true_mean] * 4, rel=1e-5), f"held-out loss moves with the batching: {seen} vs {true_mean}"
+
+    # No tracker: upstream's own number. It is the set's mean only when one batch holds the whole set, so the fixture does
+    # tell the two apart (the check above is not satisfied by the unweighted mean).
+    torch.manual_seed(0)
+    upstream = finetune.evaluate(TokenIdLoss(), Rows(), args, before_train=before_train)
+    if not before_train and n_rows <= eval_batch:
+        assert upstream == pytest.approx(true_mean, rel=1e-5)
+    else:
+        assert upstream != pytest.approx(true_mean, rel=1e-3)
+
+
 # --------------------------------------------------------------------------------------------- degenerate samples
 
 

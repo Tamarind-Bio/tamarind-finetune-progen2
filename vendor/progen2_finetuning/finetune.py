@@ -2,7 +2,10 @@
 # (BSD-3-Clause, see LICENSE in this directory). Byte-identical to the mirror the built-in progen2-finetune
 # image ships (tamarind-tools-progen2 src/finetune.py) except for the lines marked "TAMARIND" below, which
 # only add an optional `tracker` argument. With tracker=None this file behaves exactly as upstream, so
-# the training algorithm (loss, optimizer, schedule, shuffling, seeds, evaluation) is unchanged.
+# the training algorithm (loss, optimizer, schedule, shuffling, seeds, evaluation) is unchanged. With a tracker,
+# `evaluate` returns the mean loss over every scored target token instead of upstream's mean of per-batch means (a
+# short last batch weighs as much as a full one there, and the validation loader shuffles); it still reads the
+# validation set through one shuffled DataLoader, so the random draws and the training are the same either way.
 import sys
 import os
 import argparse
@@ -146,9 +149,12 @@ def evaluate(
     dataset: Protein_dataset,
     args: argparse.Namespace,
     before_train: bool = False,
+    tracker=None,  # TAMARIND: optional reporting hook, see train.py
 ):
     model.eval()
     total_loss = 0
+    weighted_loss = 0.0  # TAMARIND: sum over batches of (batch mean loss x the target tokens it averages over)
+    scored_targets = 0  # TAMARIND
     if before_train:
         # batch_size needs to be 1 so that we dont have different lengths of rows in the tensor
         dataloader = DataLoader(dataset, batch_size=1, shuffle=True)
@@ -165,10 +171,17 @@ def evaluate(
         batch = batch.to(model.device)
         loss: torch.Tensor = model(batch, labels=batch).loss
         total_loss += loss.item()
+        if tracker is not None:  # TAMARIND: weigh the batch mean by the targets it averages over
+            batch_targets = tracker.count_scored_targets(batch)
+            weighted_loss += loss.item() * batch_targets
+            scored_targets += batch_targets
         pbar.update()
     pbar.close()
-    logger.info(f"EVAL loss: {total_loss / total_length}")
-    return total_loss / total_length
+    mean_loss = total_loss / total_length
+    if tracker is not None and scored_targets:  # TAMARIND: the mean over every scored target, whatever the batching
+        mean_loss = weighted_loss / scored_targets
+    logger.info(f"EVAL loss: {mean_loss}")
+    return mean_loss
 
 
 def train(
@@ -190,7 +203,7 @@ def train(
         train_losses.append(train_loss)
 
         logger.info(f"Running test set evaluation after {epoch} epochs:")
-        eval_loss = evaluate(model, test_dataset, args)
+        eval_loss = evaluate(model, test_dataset, args, tracker=tracker)  # TAMARIND: tracker
         eval_losses.append(eval_loss)
 
         model_name = (job_id + "-" if job_id is not None else "") + args.model.strip(os.sep).split(os.sep)[-1]
@@ -272,7 +285,7 @@ def main(args: argparse.Namespace, tracker=None):  # TAMARIND: tracker
 
     if args.eval_before_train:
         logger.info("Runnning evaluation on test set before training...")
-        baseline_loss = evaluate(model, test_data, args, before_train=True)
+        baseline_loss = evaluate(model, test_data, args, before_train=True, tracker=tracker)  # TAMARIND: tracker
         if tracker is not None:  # TAMARIND: upstream discards this value
             tracker.on_baseline_eval(baseline_loss)
 

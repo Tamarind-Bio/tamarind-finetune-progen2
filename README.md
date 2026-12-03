@@ -48,7 +48,7 @@ Live, on one step axis (the optimizer step):
 | `train/step_loss` | Mean loss of each optimizer step (thinned to at most 2,000 points). |
 | `train/lr` | Learning rate after the step. |
 | `train/loss` | Mean training loss of the epoch, **on the true per-batch scale** (see below). |
-| `val/loss` | Mean loss on the 20% held-out split, after each epoch. **The objective (min).** |
+| `val/loss` | Mean loss over every scored token of the 20% held-out split, after each epoch (not upstream's mean of per-batch means: see Differences). **The objective (min).** |
 | `val/baseline_loss` | The base model's held-out loss before any update (step 0). Upstream computes and discards it. |
 | `epoch` | Epoch number (fractional on the per-step series). |
 
@@ -90,6 +90,11 @@ Only what the platform forces or tracking needs:
 - **The best epoch ships, not the last.** The built-in tool copied the final epoch's checkpoint; here every improving
   epoch is saved through `tm.checkpoint` so the best by `val/loss` is the registered model. (Tracking requires this.)
 - **`train/loss` is rescaled** to the true per-batch mean (above); the built-in tool only wrote the divided number to its log.
+- **`val/loss` is the mean over every scored target token of the held-out set** (and so is `val/baseline_loss`), not upstream's mean of
+  per-batch means. Upstream's number lets a short last batch weigh as much as a full one (one sequence alone in the last batch
+  carried half the weight), and the held-out loader shuffles, so it changed from epoch to epoch for the same weights and the
+  best epoch was picked on that noise. Only the reported number (and so the epoch that ships) changes: the held-out set is
+  still read through the same shuffled loader, so the training is the built-in tool's.
 - **Timeout 24 h**, the SDK's maximum. The built-in tool had the platform's 16 h default. Resources are unchanged: L40S, 24Gi, 3 CPUs.
 - **Base weights are baked into the image** from the public Hub (BSD-3-Clause, pinned commits, sha256 checked) instead of
   being fetched from a private mirror at run time. `torch` 2.2.2, `transformers` 4.40.0 and `numpy` 1.26.4 are upstream's
