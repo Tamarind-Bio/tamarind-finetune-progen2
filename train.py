@@ -75,6 +75,7 @@ def main() -> None:
         raise data_prep.InputError(
             f"Finetuning {base_model} is not supported. Choose one of: {', '.join(BASE_MODELS)}."
         )
+    tm.base_model(base_model)  # the Hub repo id of the chosen variant, as bake_weights.py spells it
     model_name = base_model.rsplit("/", 1)[-1]
     model_dir = Path(os.environ.get(MODELS_DIR_ENV) or DEFAULT_MODELS_DIR) / model_name
     if not (model_dir / "config.json").is_file():
