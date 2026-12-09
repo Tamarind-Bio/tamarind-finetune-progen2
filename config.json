@@ -31,7 +31,8 @@
       "extension": ["fasta"],
       "required": true,
       "displayName": "Training Data",
-      "descr": "FASTA file containing your sequences (at least 2: 80% train, 20% held out for evaluation)."
+      "descr": "FASTA file containing your sequences (at least 2: 80% train, 20% held out for evaluation).",
+      "example": "progen2-finetune-example.fasta"
     }
   ],
   "producedOutputs": []
